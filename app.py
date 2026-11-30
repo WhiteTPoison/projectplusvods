@@ -1,14 +1,33 @@
+import os
+import secrets
+from pathlib import Path
+
 from flask import Flask, render_template, request , redirect
 from markupsafe import escape
 from urllib.parse import urlparse
 from flask_paginate import Pagination, get_page_parameter
 from utils.update_template import get_recent_events, get_last_updated_date
 
+import admin
 import db
 from models import Channel
 
+
+def load_secret_key():
+    """Signs the session cookie. FLASK_SECRET_KEY if set, else the flask_secret_key file (created on first run)."""
+    if os.environ.get('FLASK_SECRET_KEY'):
+        return os.environ['FLASK_SECRET_KEY']
+    path = Path('flask_secret_key')
+    if not path.exists():
+        path.write_text(secrets.token_hex(32))
+    return path.read_text().strip()
+
+
 app = Flask(__name__)
+app.secret_key = load_secret_key()
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 db.init_app(app)
+app.register_blueprint(admin.bp)
 
 
 # This injects recent events and last updated date into the template context for all routes

@@ -471,59 +471,78 @@ def review_submissions_command():
             else:
                 click.echo('Unknown action.')
 
-@click.command('ingest-sheet')
-def ingest_sheet_command():
+class SheetError(Exception):
+    pass
 
+def ingest_sheet(replace=False):
+    """Adds the Google Sheet's VODs to the vod table and returns (vods added, malformed rows).
+
+    By default only rows whose URL isn't in the table yet are added. With replace=True the vod table
+    is rebuilt from the sheet, so rows edited or deleted on the sheet are updated or removed too.
+    Everything happens in one transaction: if anything fails, the table is left as it was.
+    """
     # Call Google Sheets Authentication helper to get the sheet object.
     sheet = get_vods_sheet()
 
     if not sheet:
-        click.echo('Sheet not found!')
-        return
+        raise SheetError('Could not open the VODs Google Sheet.')
 
     click.echo('Fetching data from Google Sheet...')
     all_data = sheet.get_all_values()
     data_rows = all_data[1:]  # skip header row
 
+    malformed = [row for row in data_rows if len(row) < 8]
+    rows = [row[:8] for row in data_rows if len(row) >= 8 and row[0].strip()]
+    if replace and not rows:
+        raise SheetError('The sheet has no VODs, so the table was not rebuilt.')
+
     db = get_db()
     num_vods = 0
-    for row in data_rows:
-        if len(row) < 8:
-            click.echo(f'Skipping malformed row: {row}')
-            continue
-        url, p1, c1, p2, c2, event, round, vod_time = row[:8]
-        if vod_exists(url):
-            # click.echo(f"Skipping existing vod {url}.")
-            continue
+    try:
+        if replace:
+            db.cursor().execute("DELETE FROM vod;")
+        for url, p1, c1, p2, c2, event, round, vod_time in rows:
+            if vod_exists(url):
+                continue
 
-        p1_id = ensure_player(p1)
-        p2_id = ensure_player(p2)
-        event_id = ensure_event(event)
-        c1_id, c1_extra = split_characters(c1)
-        c2_id, c2_extra = split_characters(c2)
+            p1_id = ensure_player(p1)
+            p2_id = ensure_player(p2)
+            event_id = ensure_event(event)
+            c1_id, c1_extra = split_characters(c1)
+            c2_id, c2_extra = split_characters(c2)
 
-        num_vods += 1
+            num_vods += 1
+            db.cursor().execute("""
+                                INSERT INTO vod (game_id, event_id, url, p1_id, p2_id, c1_id, c2_id, c1_extra_ids, c2_extra_ids, round, vod_date)
+                                VALUES          (?,       ?,        ?,   ?,     ?,     ?,     ?,     ?,            ?,            ?,     ?);
+                                """, (PROJECT_PLUS, event_id, url, p1_id, p2_id, c1_id, c2_id, c1_extra, c2_extra, round, vod_time,))
+
+        # Update the last updated date in the metadata table.
+        today = datetime.now().strftime('%Y-%m-%d')
         db.cursor().execute("""
-                            INSERT INTO vod (game_id, event_id, url, p1_id, p2_id, c1_id, c2_id, c1_extra_ids, c2_extra_ids, round, vod_date)
-                            VALUES          (?,       ?,        ?,   ?,     ?,     ?,     ?,     ?,            ?,            ?,     ?);
-                            """, (PROJECT_PLUS, event_id, url, p1_id, p2_id, c1_id, c2_id, c1_extra, c2_extra, round, vod_time,))
-    db.commit()
+        INSERT OR REPLACE INTO metadata (key, value)
+        VALUES (?, ?)
+        """, ("last_updated", today))
 
-    # Update the last updated date in the metadata table.
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
-    today = datetime.now().strftime('%Y-%m-%d')
+    return num_vods, malformed
 
-    cursor = db.cursor()
+@click.command('ingest-sheet')
+@click.option('--replace', is_flag=True, help='Rebuild the vod table from the sheet, applying edits and deletions.')
+def ingest_sheet_command(replace):
+    try:
+        num_vods, malformed = ingest_sheet(replace=replace)
+    except SheetError as e:
+        click.echo(e)
+        return
 
-    cursor.execute("""
-    INSERT OR REPLACE INTO metadata (key, value)
-    VALUES (?, ?)
-    """, ("last_updated", today))
-
-    db.commit()
-
+    for row in malformed:
+        click.echo(f'Skipping malformed row: {row}')
     click.echo(f'Ingested {num_vods} vods from Google Sheets.')
-    return
 
 @click.command('ingest-csv')
 @click.argument('filename', required=False)

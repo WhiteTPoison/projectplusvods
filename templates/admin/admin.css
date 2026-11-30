@@ -1,0 +1,31 @@
+.adminMessage {
+	padding: 0.5rem 0.8rem;
+	border-radius: 4px;
+	font-size: 1rem;
+}
+
+.adminMessage.success {
+	background-color: #1e3a2a;
+	border: 1px solid #3c7a52;
+}
+
+.adminMessage.error {
+	background-color: #3f1f24;
+	border: 1px solid #8a3a45;
+}
+
+.adminAction {
+	margin-bottom: 1.5rem;
+}
+
+.adminDesc {
+	display: block;
+	font-size: 1rem;
+	color: #bbb;
+	margin-bottom: 0.5rem;
+}
+
+.adminSmall {
+	font-size: 1rem;
+	color: #bbb;
+}

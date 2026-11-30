@@ -1,0 +1,39 @@
+<style>
+    {% include "/admin/admin.css" %}
+</style>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+    <p class="adminMessage {{ category }}">{{ message }}</p>
+{% endfor %}
+
+{% if session.get('is_admin') %}
+    <p class="adminSmall">Signed in as {{ session['email'] }}. <a href="/logout">Sign out</a></p>
+
+    <h3>VODs table</h3>
+    <p class="adminSmall">{{ vod_count }} VODs in the table. Last updated: {{ last_updated }}.</p>
+
+    <div class="adminAction">
+        <span class="adminDesc">Add rows from the VODs sheet whose URL isn't in the table yet.</span>
+        <form method="post" action="/admin/refresh" class="buttons">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="mode" value="new">
+            <input type="submit" value="Pull new VODs">
+        </form>
+    </div>
+
+    <div class="adminAction">
+        <span class="adminDesc">Replace the whole table with the sheet's current contents, so rows edited or deleted on the sheet are updated or removed here too.</span>
+        <form method="post" action="/admin/refresh" class="buttons"
+              onsubmit="return confirm('Replace the whole VODs table with the contents of the sheet?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="mode" value="rebuild">
+            <input type="submit" value="Rebuild from sheet">
+        </form>
+    </div>
+{% elif session.get('email') %}
+    <p>Signed in as {{ session['email'] }}, but this account doesn't have edit access to the VODs sheet, so it isn't an admin.</p>
+    <p class="adminSmall"><a href="/login">Sign in with a different account</a> · <a href="/logout">Sign out</a></p>
+{% else %}
+    <p>Admins are the people with edit access to the VODs Google Sheet.</p>
+    <p><a href="/login">Sign in with Google</a></p>
+{% endif %}

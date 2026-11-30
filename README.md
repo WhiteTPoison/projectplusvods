@@ -190,7 +190,31 @@ To export VODs to the Google Sheet from the local database, run:
 python3 -m flask export-sheet
 ```
 
-On production, new updates are typically pulled to and from the Google Sheet by running the same commands.
+On production, new updates are typically pulled to and from the Google Sheet by running the same commands, or from the site's admin page (see below).
+
+`ingest-sheet` only adds rows whose URL isn't in the database yet. To rebuild the VODs table from the sheet, so that rows edited or deleted on the sheet are updated or removed too, run:
+
+```sh
+python3 -m flask ingest-sheet --replace
+```
+
+### Admin page
+
+Admins can refresh the VODs table from the Google Sheet at `/admin`, without a shell on the server. An **Admin** tab appears in the navbar once you are signed in as an admin.
+
+Admins sign in with Google. Anyone can sign in, but only accounts the VODs sheet is shared with as an **editor** (or owner) become admins. Edit access through a Google Group, a whole domain or "anyone with the link" doesn't count: share the sheet with the person's Google account email. Access is checked again on every refresh, so removing someone from the sheet also removes their admin access.
+
+Setup (needs the Google Sheet setup above first):
+
+1. In the Google Cloud project of the service account, enable the **Google Drive API**. The site uses it, with the service account, to read who the sheet is shared with.
+2. In the same project, configure the OAuth consent screen (External, with only the `openid` and `email` scopes; these don't need Google verification), then create an **OAuth client ID** of type **Web application**.
+3. Add these as authorized redirect URIs on the client:
+    - `https://<your-domain>/auth/callback`
+    - `http://localhost:5000/auth/callback` (for local development)
+4. Download the client's JSON and save it in the top-level `projectplusvods` directory as `google_oauth_client.json`.
+5. Optionally set the `FLASK_SECRET_KEY` environment variable, which signs the session cookie. If it isn't set, a random key is generated on first run and kept in a `flask_secret_key` file.
+
+Both files are git-ignored.
 
 ### Adding VODs from a YouTube channel
 

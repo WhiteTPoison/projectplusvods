@@ -64,5 +64,10 @@
         <div class="infoPages">
             {% include "./resources/resources.jinja2" %}
         </div>
+    {# Admin Page Render #}
+    {% elif request.path == "/admin" %}
+        <div class="infoPages">
+            {% include "./admin/admin.jinja2" %}
+        </div>
     {% endif %}
 </body>
