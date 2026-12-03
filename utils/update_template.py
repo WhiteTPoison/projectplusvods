@@ -20,6 +20,8 @@ def get_recent_events(num_events: int = 5) -> list[RecentEvent]:
     cursor.execute("""
         SELECT name
         FROM event
+        -- These link to the singles search, so leave out events that only have doubles.
+        WHERE id IN (SELECT event_id FROM vod)
         ORDER BY id DESC
         LIMIT ?
     """, (num_events,))

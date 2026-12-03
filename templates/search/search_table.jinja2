@@ -24,7 +24,7 @@
 <details open>
   <summary><b>Search:</b></summary>
 
-  <form action="/" class="search-form">
+  <form action="{{ request.path }}" class="search-form">
 
     <div class="search-grid">
 
@@ -90,7 +90,7 @@
     <!-- Buttons -->
     <div class="buttons">
       <input type="submit" value="Search">
-      <a href="/"><input type="button" value="Reset"></a>
+      <a href="{{ request.path }}"><input type="button" value="Reset"></a>
     </div>
 
   </form>

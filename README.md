@@ -106,6 +106,22 @@ The Google Sheet and CSV files use the same columns, one row per match:
 - Common short forms (`Falcon`, `ZSS`, `D3`, `ICs`, ...) are accepted (see `CHAR_ALIASES` in `db.py`); unknown names are skipped. Use `Random` when a character is unknown.
 - In the database, the first character is stored in `c1_id`/`c2_id` and the rest in `c1_extra_ids`/`c2_extra_ids`. `export-sheet` and `export-csv` write them back out as `Character, Character`.
 
+#### Doubles
+
+Doubles sets go in a second worksheet of the same Google Sheet, named `doubles`, and are shown on the site's **Doubles** tab. One row per set:
+
+| URL | Team 1 Player 1 | Characters (Optional) | Team 1 Player 2 | Characters (Optional) | Team 2 Player 1 | Characters (Optional) | Team 2 Player 2 | Characters (Optional) | Event Name | Round (Optional) | Date (YYYY-MM-DD) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `https://www.youtube.com/watch?v=...` | Player A | Fox | Player B | Marth, Sheik | Player C | | Player D | | Example Event | Grand Finals | 2026-11-07 |
+
+- Each character cell belongs to the player to its left and works like a singles character cell (several characters, short forms).
+- Leave a character cell empty when it isn't known: doubles VOD titles usually don't name characters. Empty cells show no icon. `Random` means the player actually picked Random.
+- The URL, the four players and the event are required. Rows missing one are skipped and counted as malformed.
+- Team colors from VOD titles aren't recorded.
+- `ingest-sheet` (and the admin page) import both worksheets. If the spreadsheet has no `doubles` worksheet, doubles are left as they are.
+- In the database, doubles are in their own table, `doubles_vod`: team 1 is `p1_id`/`p2_id`, team 2 is `p3_id`/`p4_id`, and `cN_ids` holds player N's characters as comma-separated IDs (NULL when unknown). The table is created automatically when the site starts, so existing databases don't need `init-db`.
+- `export-sheet`, `export-csv` and the YouTube ingest commands are singles-only.
+
 #### Adding VODs from a CSV file
 
 ```sh
@@ -192,7 +208,7 @@ python3 -m flask export-sheet
 
 On production, new updates are typically pulled to and from the Google Sheet by running the same commands, or from the site's admin page (see below).
 
-`ingest-sheet` only adds rows whose URL isn't in the database yet. To rebuild the VODs table from the sheet, so that rows edited or deleted on the sheet are updated or removed too, run:
+`ingest-sheet` imports both the `vods` and the `doubles` worksheet, and only adds rows whose URL isn't in the database yet. To rebuild the singles and doubles tables from the sheet, so that rows edited or deleted on the sheet are updated or removed too, run:
 
 ```sh
 python3 -m flask ingest-sheet --replace

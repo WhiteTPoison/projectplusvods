@@ -5,6 +5,8 @@ DROP TABLE IF EXISTS event;
 DROP TABLE IF EXISTS mod;
 DROP TABLE IF EXISTS player;
 DROP TABLE IF EXISTS vod;
+-- Doubles sets. The table is created by ensure_doubles_table() in db.py (DOUBLES_TABLE_SQL), after this script.
+DROP TABLE IF EXISTS doubles_vod;
 DROP TABLE IF EXISTS submission;
 DROP TABLE IF EXISTS metadata;
 

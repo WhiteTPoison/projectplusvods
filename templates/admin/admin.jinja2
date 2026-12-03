@@ -10,10 +10,10 @@
     <p class="adminSmall">Signed in as {{ session['email'] }}. <a href="/logout">Sign out</a></p>
 
     <h3>VODs table</h3>
-    <p class="adminSmall">{{ vod_count }} VODs in the table. Last updated: {{ last_updated }}.</p>
+    <p class="adminSmall">{{ vod_count }} singles and {{ doubles_count }} doubles VODs in the tables. Last updated: {{ last_updated }}.</p>
 
     <div class="adminAction">
-        <span class="adminDesc">Add rows from the VODs sheet whose URL isn't in the table yet.</span>
+        <span class="adminDesc">Add rows from the VODs sheet (the "vods" and "doubles" worksheets) whose URL isn't in the table yet.</span>
         <form method="post" action="/admin/refresh" class="buttons">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="mode" value="new">
@@ -22,9 +22,9 @@
     </div>
 
     <div class="adminAction">
-        <span class="adminDesc">Replace the whole table with the sheet's current contents, so rows edited or deleted on the sheet are updated or removed here too.</span>
+        <span class="adminDesc">Replace the singles and doubles tables with the sheet's current contents, so rows edited or deleted on the sheet are updated or removed here too.</span>
         <form method="post" action="/admin/refresh" class="buttons"
-              onsubmit="return confirm('Replace the whole VODs table with the contents of the sheet?');">
+              onsubmit="return confirm('Replace the singles and doubles VODs tables with the contents of the sheet?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="mode" value="rebuild">
             <input type="submit" value="Rebuild from sheet">

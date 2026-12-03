@@ -37,6 +37,19 @@ class VodAndPatch:
     patch_name: str
     patch_url: str
 
+# team1 / team2: [(player tag, [(character name, icon url), ...]), (player tag, [...])]. The character
+# list is empty when the player's characters aren't known.
+@dataclass
+class DoublesVod:
+    url: str
+    event_name: str
+    team1: list
+    team2: list
+    round: str
+    vod_date: datetime
+    patch_name: str = None
+    patch_url: str = None
+
 @dataclass
 class ParsedVodTitle:
     p1: str

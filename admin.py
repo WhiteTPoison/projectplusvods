@@ -118,10 +118,11 @@ def logout():
 
 @bp.route('/admin')
 def admin_page():
-    vod_count = None
+    vod_count = doubles_count = None
     if session.get('is_admin'):
         vod_count = db.get_db().execute('SELECT COUNT(*) FROM vod;').fetchone()[0]
-    return render_template('home.jinja2', vod_count=vod_count)
+        doubles_count = db.get_db().execute('SELECT COUNT(*) FROM doubles_vod;').fetchone()[0]
+    return render_template('home.jinja2', vod_count=vod_count, doubles_count=doubles_count)
 
 
 @bp.post('/admin/refresh')
@@ -145,19 +146,30 @@ def refresh_vods():
 
     replace = request.form.get('mode') == 'rebuild'
     try:
-        num_vods, malformed = db.ingest_sheet(replace=replace)
+        result = db.ingest_sheet(replace=replace)
     except Exception as e:
         current_app.logger.exception('VOD refresh failed')
-        flash(f'Refresh failed, the VODs table was not changed: {e}', 'error')
+        flash(f'Refresh failed, the VODs tables were not changed: {e}', 'error')
         return redirect(url_for('admin.admin_page'))
 
-    current_app.logger.info('%s refreshed the VODs table (replace=%s): %d VODs added', email, replace, num_vods)
-    noun = 'VOD' if num_vods == 1 else 'VODs'
+    current_app.logger.info('%s refreshed the VODs tables (replace=%s): %d VODs and %d doubles VODs added',
+                            email, replace, result.vods, result.doubles)
+
+    def count(n, noun):
+        return f'{n} {noun}{"" if n == 1 else "s"}'
+
     if replace:
-        message = f'Rebuilt the VODs table from the sheet: {num_vods} {noun}.'
+        message = f'Rebuilt the VODs table from the sheet: {count(result.vods, "VOD")}.'
+        if result.has_doubles_sheet:
+            message += f' Rebuilt the doubles table: {count(result.doubles, "VOD")}.'
     else:
-        message = f'Added {num_vods} new {noun} from the sheet.'
-    if malformed:
-        message += f' Skipped {len(malformed)} malformed row{"" if len(malformed) == 1 else "s"}.'
+        message = f'Added {count(result.vods, "new VOD")}'
+        message += f' and {count(result.doubles, "new doubles VOD")} from the sheet.' if result.has_doubles_sheet else ' from the sheet.'
+    if not result.has_doubles_sheet:
+        message += ' The sheet has no "doubles" worksheet, so doubles were not changed.'
+    if result.malformed:
+        message += f' Skipped {count(len(result.malformed), "malformed row")}.'
+    if result.doubles_malformed:
+        message += f' Skipped {count(len(result.doubles_malformed), "doubles row")} missing a URL, player or event.'
     flash(message, 'success')
     return redirect(url_for('admin.admin_page'))

@@ -8,6 +8,14 @@ from gspread.worksheet import Worksheet
 
 SHEET_ID = '1kKvNCndcfb4ePEtqtyjCbqHNPnTq1kxkUaZtPF1YOAM'
 WORKSHEET_NAME = 'vods'
+# Doubles sets, in a second worksheet of the same spreadsheet. Optional: without it, doubles are skipped.
+DOUBLES_WORKSHEET_NAME = 'doubles'
+DOUBLES_HEADER = [
+    'URL',
+    'Team 1 Player 1', 'Characters (Optional)', 'Team 1 Player 2', 'Characters (Optional)',
+    'Team 2 Player 1', 'Characters (Optional)', 'Team 2 Player 2', 'Characters (Optional)',
+    'Event Name', 'Round (Optional)', 'Date (YYYY-MM-DD)',
+]
 
 SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets',
@@ -39,6 +47,14 @@ def get_vods_sheet() -> Worksheet | None:
 
     except Exception as e:
         click.echo(f'Google Sheets error: {e}')
+        return None
+
+
+def get_doubles_sheet() -> Worksheet | None:
+    """The doubles worksheet, or None if the spreadsheet doesn't have one. Raises on other errors."""
+    try:
+        return get_client().open_by_key(SHEET_ID).worksheet(DOUBLES_WORKSHEET_NAME)
+    except gspread.exceptions.WorksheetNotFound:
         return None
 
 

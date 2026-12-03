@@ -25,12 +25,16 @@
     </div>
     
     {# Search Page Render #}
-    {% if request.path == "/" %}
+    {% if request.path == "/" or request.path == "/doubles" %}
         <div class="content-body-search">
             {% include "./search/search_table.jinja2" %}
         </div>
         <div class="content-body">
-            {% include "./table/vods_table.jinja2" %}
+            {% if request.path == "/doubles" %}
+                {% include "./table/doubles_table.jinja2" %}
+            {% else %}
+                {% include "./table/vods_table.jinja2" %}
+            {% endif %}
         </div>
         {% if pagination %}
             <div class="pagination-links">

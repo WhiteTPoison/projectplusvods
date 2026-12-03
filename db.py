@@ -2,11 +2,12 @@ import sqlite3
 import click
 import re
 import math
+from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from flask import current_app, g
-from utils.authenticate_google_sheet import get_vods_sheet
+from utils.authenticate_google_sheet import get_vods_sheet, get_doubles_sheet
 
-from models import Vod, Patch, VodAndPatch, ParsedVodTitle
+from models import Vod, Patch, VodAndPatch, ParsedVodTitle, DoublesVod
 
 CHAR_NAME_TO_ID = {
     "random": 1,
@@ -86,6 +87,42 @@ def init_db():
 
     with current_app.open_resource('schema.sql') as f:
         db.executescript(f.read().decode('utf8'))
+    ensure_doubles_table()
+
+# Doubles sets, from the sheet's "doubles" worksheet. Team 1 is p1 + p2, team 2 is p3 + p4.
+# cN_ids: the characters player N used, as comma-separated game_character IDs in the order listed
+# ("8" or "8,22"); NULL when they aren't known.
+# Created here rather than only in schema.sql so existing databases get the table without init-db.
+DOUBLES_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS doubles_vod (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_id INTEGER NOT NULL,
+  event_id INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  p1_id INTEGER NOT NULL,
+  c1_ids TEXT,
+  p2_id INTEGER NOT NULL,
+  c2_ids TEXT,
+  p3_id INTEGER NOT NULL,
+  c3_ids TEXT,
+  p4_id INTEGER NOT NULL,
+  c4_ids TEXT,
+  vod_date TIMESTAMP,
+  round TEXT,
+  FOREIGN KEY (game_id) REFERENCES game (id),
+  FOREIGN KEY (event_id) REFERENCES event (id),
+  FOREIGN KEY (p1_id) REFERENCES player (id),
+  FOREIGN KEY (p2_id) REFERENCES player (id),
+  FOREIGN KEY (p3_id) REFERENCES player (id),
+  FOREIGN KEY (p4_id) REFERENCES player (id)
+);
+CREATE INDEX IF NOT EXISTS idx_doubles_vod_url ON doubles_vod (url);
+"""
+
+def ensure_doubles_table():
+    db = get_db()
+    db.executescript(DOUBLES_TABLE_SQL)
+    db.commit()
 
 # Common nicknames, abbreviations and misspellings, mapped to canonical names.
 CHAR_ALIASES = {
@@ -277,6 +314,57 @@ def search_vods(p1, p2, c1, c2, event, amount=-1):  # -1 = no LIMIT in SQLite
             vod_date=vod_date,
             event_name=event
         ))
+    return sort_by_date_and_round(result)
+
+def _two_different_players(matches_a, matches_b):
+    """True if there are two different players, one passing each test (a test of None passes anyone).
+    matches_a/b: one bool per player, or None."""
+    n = len(matches_a or matches_b or [])
+    if matches_a is None or matches_b is None:
+        found = matches_a or matches_b
+        return found is None or any(found)
+    return any(matches_a[i] and matches_b[j] for i in range(n) for j in range(n) if i != j)
+
+def search_doubles(p1, p2, c1, c2, event):
+    """Doubles VODs, newest first. p1/p2 are parts of player tags and c1/c2 lowercase character names
+    ('' for any); each one must match a player in the set, and p1/p2 (and c1/c2) different players.
+    The team of the first player or character searched for is listed first."""
+    c1_id = get_character_id(c1) if c1 else None
+    c2_id = get_character_id(c2) if c2 else None
+    if (c1 and not c1_id) or (c2 and not c2_id):
+        return []  # Unknown character name.
+
+    rows = get_db().cursor().execute("""
+    SELECT d.url, e.name, d.round, d.vod_date,
+           a.tag, d.c1_ids, b.tag, d.c2_ids, c.tag, d.c3_ids, x.tag, d.c4_ids
+    FROM doubles_vod d
+        INNER JOIN event e ON e.id = d.event_id
+        INNER JOIN player a ON a.id = d.p1_id
+        INNER JOIN player b ON b.id = d.p2_id
+        INNER JOIN player c ON c.id = d.p3_id
+        INNER JOIN player x ON x.id = d.p4_id
+    WHERE e.name LIKE ?;
+    """, ('%' + event + '%',)).fetchall()
+
+    chars = character_map()
+    result = []
+    for url, event_name, round, vod_date, *players in rows:
+        tags = players[0::2]
+        ids = [parse_extra_ids(c) for c in players[1::2]]
+
+        tag_match = lambda q: [q.lower() in t.lower() for t in tags] if q else None
+        char_match = lambda cid: [cid in i for i in ids] if cid else None
+        tests = [tag_match(p1), char_match(c1_id), tag_match(p2), char_match(c2_id)]
+        if not (_two_different_players(tests[0], tests[2]) and _two_different_players(tests[1], tests[3])):
+            continue
+
+        team1 = [(tags[i], [chars[c] for c in ids[i] if c in chars]) for i in (0, 1)]
+        team2 = [(tags[i], [chars[c] for c in ids[i] if c in chars]) for i in (2, 3)]
+        # Put the team of the first thing searched for first.
+        first = next((t for t in tests if t is not None), None)
+        if first and not (first[0] or first[1]):
+            team1, team2 = team2, team1
+        result.append(DoublesVod(url=url, event_name=event_name, team1=team1, team2=team2, round=round, vod_date=vod_date))
     return sort_by_date_and_round(result)
 
 # --- Ordering VODs within an event by round ----------------------------------------------------
@@ -474,12 +562,26 @@ def review_submissions_command():
 class SheetError(Exception):
     pass
 
-def ingest_sheet(replace=False):
-    """Adds the Google Sheet's VODs to the vod table and returns (vods added, malformed rows).
+DOUBLES_COLUMNS = 12  # See DOUBLES_HEADER in utils/authenticate_google_sheet.py.
 
-    By default only rows whose URL isn't in the table yet are added. With replace=True the vod table
-    is rebuilt from the sheet, so rows edited or deleted on the sheet are updated or removed too.
-    Everything happens in one transaction: if anything fails, the table is left as it was.
+@dataclass
+class IngestResult:
+    vods: int = 0                 # Singles VODs added.
+    doubles: int = 0              # Doubles VODs added.
+    malformed: list = field(default_factory=list)          # Singles sheet rows that were skipped.
+    doubles_malformed: list = field(default_factory=list)  # Doubles sheet rows that were skipped.
+    has_doubles_sheet: bool = False  # False: the spreadsheet has no doubles worksheet, so doubles were left alone.
+
+def character_ids_cell(name):
+    """A sheet character cell as stored in doubles_vod.cN_ids: "8" or "8,22", or None if empty/unknown."""
+    return ','.join(str(i) for i in get_character_ids(name)) or None
+
+def ingest_sheet(replace=False):
+    """Adds the Google Sheet's VODs to the vod table, and its doubles to the doubles_vod table.
+
+    By default only rows whose URL isn't in the table yet are added. With replace=True the tables
+    are rebuilt from the sheet, so rows edited or deleted on the sheet are updated or removed too.
+    Everything happens in one transaction: if anything fails, the tables are left as they were.
     """
     # Call Google Sheets Authentication helper to get the sheet object.
     sheet = get_vods_sheet()
@@ -491,16 +593,33 @@ def ingest_sheet(replace=False):
     all_data = sheet.get_all_values()
     data_rows = all_data[1:]  # skip header row
 
-    malformed = [row for row in data_rows if len(row) < 8]
+    result = IngestResult()
+    result.malformed = [row for row in data_rows if len(row) < 8]
     rows = [row[:8] for row in data_rows if len(row) >= 8 and row[0].strip()]
     if replace and not rows:
         raise SheetError('The sheet has no VODs, so the table was not rebuilt.')
+
+    doubles_sheet = get_doubles_sheet()
+    doubles_rows = []
+    if doubles_sheet:
+        result.has_doubles_sheet = True
+        for row in doubles_sheet.get_all_values()[1:]:
+            row = (row + [''] * DOUBLES_COLUMNS)[:DOUBLES_COLUMNS]
+            if not row[0].strip():
+                continue
+            # URL, the four players and the event are required.
+            if not all(row[i].strip() for i in (0, 1, 3, 5, 7, 9)):
+                result.doubles_malformed.append(row)
+                continue
+            doubles_rows.append(row)
 
     db = get_db()
     num_vods = 0
     try:
         if replace:
             db.cursor().execute("DELETE FROM vod;")
+            if doubles_sheet:
+                db.cursor().execute("DELETE FROM doubles_vod;")
         for url, p1, c1, p2, c2, event, round, vod_time in rows:
             if vod_exists(url):
                 continue
@@ -516,6 +635,20 @@ def ingest_sheet(replace=False):
                                 INSERT INTO vod (game_id, event_id, url, p1_id, p2_id, c1_id, c2_id, c1_extra_ids, c2_extra_ids, round, vod_date)
                                 VALUES          (?,       ?,        ?,   ?,     ?,     ?,     ?,     ?,            ?,            ?,     ?);
                                 """, (PROJECT_PLUS, event_id, url, p1_id, p2_id, c1_id, c2_id, c1_extra, c2_extra, round, vod_time,))
+        result.vods = num_vods
+
+        for url, p1, c1, p2, c2, p3, c3, p4, c4, event, round, vod_time in doubles_rows:
+            url = url.strip()
+            if db.cursor().execute("SELECT 1 FROM doubles_vod WHERE url = ? LIMIT 1;", (url,)).fetchone():
+                continue
+            db.cursor().execute("""
+                INSERT INTO doubles_vod (game_id, event_id, url, p1_id, c1_ids, p2_id, c2_ids, p3_id, c3_ids, p4_id, c4_ids, round, vod_date)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """, (PROJECT_PLUS, ensure_event(event.strip()), url,
+                      ensure_player(p1.strip()), character_ids_cell(c1), ensure_player(p2.strip()), character_ids_cell(c2),
+                      ensure_player(p3.strip()), character_ids_cell(c3), ensure_player(p4.strip()), character_ids_cell(c4),
+                      round.strip(), vod_time.strip() or None))
+            result.doubles += 1
 
         # Update the last updated date in the metadata table.
         today = datetime.now().strftime('%Y-%m-%d')
@@ -529,20 +662,26 @@ def ingest_sheet(replace=False):
         db.rollback()
         raise
 
-    return num_vods, malformed
+    return result
 
 @click.command('ingest-sheet')
-@click.option('--replace', is_flag=True, help='Rebuild the vod table from the sheet, applying edits and deletions.')
+@click.option('--replace', is_flag=True, help='Rebuild the VOD tables from the sheet, applying edits and deletions.')
 def ingest_sheet_command(replace):
     try:
-        num_vods, malformed = ingest_sheet(replace=replace)
+        result = ingest_sheet(replace=replace)
     except SheetError as e:
         click.echo(e)
         return
 
-    for row in malformed:
+    for row in result.malformed:
         click.echo(f'Skipping malformed row: {row}')
-    click.echo(f'Ingested {num_vods} vods from Google Sheets.')
+    for row in result.doubles_malformed:
+        click.echo(f'Skipping malformed doubles row: {row}')
+    click.echo(f'Ingested {result.vods} vods from Google Sheets.')
+    if result.has_doubles_sheet:
+        click.echo(f'Ingested {result.doubles} doubles vods from Google Sheets.')
+    else:
+        click.echo('The sheet has no doubles worksheet; doubles were not changed.')
 
 @click.command('ingest-csv')
 @click.argument('filename', required=False)
@@ -1249,9 +1388,23 @@ def load_patches():
 
     return patches
 
+def find_patch(vod_date, patches):
+    """The newest patch released on or before vod_date, or None."""
+    if not vod_date:
+        return None
+    return next((p for p in sorted(patches, key=lambda p: p.date, reverse=True) if vod_date >= p.date), None)
+
+def patch_doubles(vods, patches):
+    """Sets patch_name / patch_url on DoublesVods (in place) and returns them."""
+    for vod in vods:
+        patch = find_patch(vod.vod_date, patches)
+        vod.patch_name = patch.name if patch else None
+        vod.patch_url = patch.url if patch else None
+    return vods
+
 def patch_vods(vods, patches):
     patched_vods = []
-    
+
     # Organize patches by date (descending).
     patches.sort(key=lambda p: p.date, reverse=True)
 
@@ -1385,6 +1538,8 @@ sqlite3.register_converter("timestamp", _parse_timestamp)
 
 def init_app(app):
     app.teardown_appcontext(close_db)
+    with app.app_context():
+        ensure_doubles_table()
     app.cli.add_command(init_db_command)
     app.cli.add_command(review_submissions_command)
     app.cli.add_command(ingest_channel_command)

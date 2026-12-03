@@ -98,8 +98,8 @@ def validate_submission_input(url, p1_char, p2_char, p1_tag, p2_tag, event, roun
     #     pagination=pagination
     # )
     # return redirect("/search", code=302)
-@app.route("/")
-def search_page():
+def search_args():
+    """The search form's values from the query string: (p1, p2, c1, c2, event, patch)."""
     p1 = request.args.get('p1') or ''
     p2 = request.args.get('p2') or ''
     c1 = request.args.get('c1')
@@ -111,10 +111,26 @@ def search_page():
     event = request.args.get('event') or ''
     # Any number of patch= values: patch names, or 'P+' / 'PM' for every patch of that game.
     patch = [p for p in request.args.getlist('patch') if p and p.lower() != 'any']
+    return p1, p2, c1, c2, event, patch
 
+@app.route("/")
+def search_page():
+    p1, p2, c1, c2, event, patch = search_args()
     search_results = list(db.search_vods(p1, p2, c1, c2, event))
     patches = db.load_patches()
     vods = db.patch_vods(search_results, patches)
+    return render_search_results(vods, patches)
+
+@app.route("/doubles")
+def doubles_page():
+    p1, p2, c1, c2, event, patch = search_args()
+    patches = db.load_patches()
+    vods = db.patch_doubles(db.search_doubles(p1, p2, c1, c2, event), patches)
+    return render_search_results(vods, patches)
+
+def render_search_results(vods, patches):
+    """The search page (singles or doubles) for already patched search results."""
+    p1, p2, c1, c2, event, patch = search_args()
 
     # Patches are assigned by date after the query, so the patch filter is applied here.
     # A VOD is kept if its patch matches any selected value.
